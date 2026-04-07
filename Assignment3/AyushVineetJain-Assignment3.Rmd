@@ -1,0 +1,233 @@
+---
+title: "DS5110 Assignment 3"
+author: "Ayush Vineet Jain"
+date: "02-24-2026"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(readxl)
+library(DBI)
+library(RSQLite)
+library(data.table)
+```
+
+# Part A
+
+## Data Import
+
+```{r import-crdc}
+# Define reserve codes to treat as NA
+reserve_codes <- c(-1, -2, -3, -5, -6, -9)
+
+# Import enrollment and AP data from separate Excel files
+enrollment <- fread("Enrollment.csv", na.strings = c("-1", "-2", "-3", "-5", "-6", "-9"))
+ap <- fread("Advanced Placement.csv", na.strings = c("-1", "-2", "-3", "-5", "-6", "-9"))
+```
+
+## Problem 1
+
+We would like to know the distribution of students by race and gender across all schools.
+
+```{r problem1}
+# Enrollment columns by race and gender
+enr_col_names <- names(enrollment) %>%
+  str_subset("^SCH_ENR_[A-Z]{2}_(M|F)$")
+
+# Extract race code and gender from column names
+enr_totals <- enrollment %>%
+  summarise(across(all_of(enr_col_names), ~ sum(.x, na.rm = TRUE))) %>%
+  pivot_longer(everything(), names_to = "column", values_to = "count") %>%
+  mutate(
+    race   = str_extract(column, "(?<=SCH_ENR_)[A-Z]{2}"),
+    gender = if_else(str_ends(column, "_M"), "Male", "Female")
+  ) %>%
+  mutate(proportion = count / sum(count))
+
+# Visualize
+ggplot(enr_totals, aes(x = reorder(race, -proportion), y = proportion, fill = gender)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(
+    title = "Distribution of Enrolled Students by Race and Gender",
+    x = "Race",
+    y = "Proportion of Total Enrollment",
+    fill = "Gender"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+The distribution shows that White students make up the largest proportion of total enrollment, followed by Hispanic and Black students. Asian, Two or More Races, American Indian, and Pacific Islander students each represent smaller shares. Within each racial group, male and female enrollment proportions are roughly similar, with near-equal splits between genders.
+
+## Problem 2
+
+We would like to know the distribution of AP students by race and gender across all schools.
+
+```{r problem2}
+# Filter to schools with AP programs
+ap_schools <- ap %>%
+  filter(SCH_APCOURSES > 0)
+
+# Dynamically find AP enrollment columns
+ap_col_names <- names(ap_schools) %>%
+  str_subset("^SCH_APENR_[A-Z]{2}_(M|F)$")
+
+# Race code lookup
+race_labels <- c(HI = "Hispanic", AM = "American Indian", AS = "Asian",
+                 HP = "Pacific Islander", BL = "Black", WH = "White",
+                 TR = "Two or More Races")
+
+# Convert AP columns to numeric (they may have been read as character)
+ap_schools <- ap_schools %>%
+  mutate(across(all_of(ap_col_names), as.numeric))
+
+# Sum AP enrollment across all schools with AP programs
+ap_totals <- ap_schools %>%
+  summarise(across(all_of(ap_col_names), ~ sum(.x, na.rm = TRUE))) %>%
+  pivot_longer(everything(), names_to = "column", values_to = "count") %>%
+  mutate(
+    race   = race_labels[str_extract(column, "(?<=SCH_APENR_)[A-Z]{2}")],
+    gender = if_else(str_ends(column, "_M"), "Male", "Female")
+  ) %>%
+  filter(!is.na(race)) %>%
+  mutate(proportion = count / sum(count))
+
+# Visualize
+ggplot(ap_totals, aes(x = reorder(race, -proportion), y = proportion, fill = gender)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(
+    title = "Distribution of AP Students by Race and Gender",
+    x = "Race",
+    y = "Proportion of Total AP Enrollment",
+    fill = "Gender"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+The AP enrollment distribution is heavily skewed toward White students compared to the overall enrollment distribution. Asian students also appear to be overrepresented in AP courses relative to their overall enrollment share. In contrast, Hispanic and Black students make up a smaller proportion of AP enrollment than their overall enrollment would suggest, indicating potential underrepresentation in AP programs. Female students tend to have slightly higher AP enrollment proportions than male students across most racial groups.
+
+## Problem 3
+
+We would like to visualize whether there is a trend of students of color being underrepresented in AP programs.
+
+```{r problem3}
+# Join enrollment and AP data by school
+key_cols <- intersect(names(enrollment), names(ap_schools))
+
+combined <- inner_join(
+  enrollment,
+  ap_schools,
+  by = key_cols,
+  suffix = c("_enr", "_ap")
+)
+
+# Per-school: proportion of students of color in overall enrollment
+combined <- combined %>%
+  mutate(
+    across(all_of(enr_col_names), as.numeric),
+    total_enr = rowSums(across(all_of(enr_col_names), ~ replace_na(.x, 0))),
+    white_enr = rowSums(across(c(SCH_ENR_WH_M, SCH_ENR_WH_F), ~ replace_na(.x, 0))),
+    soc_enr   = total_enr - white_enr,
+    prop_soc_enr = if_else(total_enr > 0, soc_enr / total_enr, NA_real_)
+  )
+
+# Per-school: proportion of students of color in AP enrollment
+combined <- combined %>%
+  mutate(
+    total_ap = rowSums(across(all_of(ap_col_names), ~ replace_na(.x, 0))),
+    white_ap = rowSums(across(c(SCH_APENR_WH_M, SCH_APENR_WH_F), ~ replace_na(.x, 0))),
+    soc_ap   = total_ap - white_ap,
+    prop_soc_ap = if_else(total_ap > 0, soc_ap / total_ap, NA_real_)
+  )
+
+# Filter out schools with missing proportions
+plot_data <- combined %>%
+  filter(!is.na(prop_soc_enr), !is.na(prop_soc_ap))
+
+# Scatter plot with reference line and smooth
+ggplot(plot_data, aes(x = prop_soc_enr, y = prop_soc_ap)) +
+  geom_point(alpha = 0.1, size = 0.5) +
+  geom_smooth(method = "loess", color = "blue", se = FALSE) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "red") +
+  scale_x_continuous(labels = scales::percent_format()) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(
+    title = "Students of Color: Overall Enrollment vs. AP Enrollment",
+    x = "Proportion of Students of Color (Overall Enrollment)",
+    y = "Proportion of Students of Color (AP Enrollment)"
+  ) +
+  theme_minimal()
+```
+
+The dashed red reference line represents parity — if a point falls on this line, the proportion of students of color in AP classes equals their proportion in the overall student body. Points below the line indicate underrepresentation of students of color in AP programs. The smooth trend line generally falls below the reference line, suggesting that students of color tend to be underrepresented in AP classes compared to their overall enrollment proportion at most schools. This underrepresentation appears more pronounced at schools with moderate proportions of students of color.
+
+# Part B
+
+## Problem 4
+
+```{r problem4}
+# Connect to the SQLite database (no file extension)
+con <- dbConnect(SQLite(), "DBLP-CSR-sqlite/DBLP-CSR-sqlite/dblp.db")
+# Distinct male/female authors per year with probability >= 0.95
+authors_by_year <- dbGetQuery(con, "
+  SELECT g.year, a.gender, COUNT(DISTINCT a.name) AS num_authors
+  FROM authors a
+  JOIN general g ON a.k = g.k
+  WHERE a.gender IN ('M', 'F')
+    AND a.prob >= 0.95
+  GROUP BY g.year, a.gender
+  ORDER BY g.year, a.gender
+")
+
+authors_by_year <- authors_by_year %>%
+  mutate(year = as.integer(year))
+
+# Line plot of total distinct male vs female authors per year
+ggplot(authors_by_year, aes(x = year, y = num_authors, color = gender)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 1) +
+  scale_color_manual(values = c("F" = "coral", "M" = "steelblue")) +
+  labs(
+    title = "Distinct Male and Female Authors Published per Year",
+    x = "Year",
+    y = "Number of Distinct Authors",
+    color = "Gender"
+  ) +
+  theme_minimal()
+```
+
+The visualization shows that both male and female authorship have grown over time, reflecting the overall expansion of computer science publishing. However, the number of male authors substantially exceeds that of female authors throughout the entire time period. While the gap between male and female authors has grown in absolute terms as the field has expanded, both groups show upward trends, suggesting increasing participation overall.
+
+## Problem 5
+
+```{r problem5}
+# Calculate proportions for stacked bar plot
+authors_prop <- authors_by_year %>%
+  group_by(year) %>%
+  mutate(proportion = num_authors / sum(num_authors)) %>%
+  ungroup()
+
+# Stacked bar plot of proportions (bars sum to 1 each year)
+ggplot(authors_prop, aes(x = year, y = proportion, fill = gender)) +
+  geom_col() +
+  scale_fill_manual(values = c("F" = "coral", "M" = "steelblue")) +
+  scale_y_continuous(labels = scales::percent_format()) +
+  labs(
+    title = "Proportion of Male vs. Female Authors Published per Year",
+    x = "Year",
+    y = "Proportion of Authors",
+    fill = "Gender"
+  ) +
+  theme_minimal()
+```
+
+The stacked bar plot shows the relative proportions of male and female authors each year. While the field remains male-dominated throughout, the proportion of female authors has gradually increased over time, indicating slow but steady progress toward gender diversity in computer science publishing. Despite this improvement, male authors still constitute the large majority of publications in every year shown.
+
+```{r cleanup, include=FALSE}
+dbDisconnect(con)
+```

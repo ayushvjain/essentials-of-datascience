@@ -1,0 +1,314 @@
+---
+title: "Homework – Pima Indians Diabetes & Trump Tweets"
+author: "Ayush"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+```{r libraries}
+library(mlbench)
+library(tidyverse)
+library(tidytext)
+library(glmnet)
+library(Matrix)
+```
+
+# Part A – PimaIndiansDiabetes2
+
+```{r load-pima}
+data(PimaIndiansDiabetes2, package = "mlbench")
+pima <- na.omit(PimaIndiansDiabetes2)
+str(pima)
+summary(pima)
+```
+
+## Problem 1 – Blood Pressure vs Diabetes (Simple Model)
+
+**Hypotheses:**
+
+- $H_0$: There is no difference in mean blood pressure between people with diabetes and people without diabetes ($\beta_{\text{diabetes}} = 0$).
+- $H_A$: There is a difference in mean blood pressure between the two groups ($\beta_{\text{diabetes}} \neq 0$).
+- $\alpha = 0.05$
+
+```{r p1-model}
+model1 <- lm(pressure ~ diabetes, data = pima)
+summary(model1)
+```
+
+### Model Diagnostics
+
+```{r p1-diagnostics, fig.width=8, fig.height=6}
+par(mfrow = c(2, 2))
+plot(model1)
+par(mfrow = c(1, 1))
+```
+
+The Residuals vs Fitted plot should show no strong pattern (the two groups produce two columns of points, which is expected for a categorical predictor). The Q-Q plot checks normality of residuals — with a large sample size, mild departures are tolerable. The Scale-Location plot checks homoscedasticity, and Residuals vs Leverage identifies influential points.
+
+### Visualization
+
+```{r p1-viz, fig.width=6, fig.height=4}
+ggplot(pima, aes(x = diabetes, y = pressure, fill = diabetes)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(title = "Blood Pressure by Diabetes Status",
+       x = "Diabetes", y = "Blood Pressure (mm Hg)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+### Conclusion
+
+```{r p1-pval}
+p1_pval <- summary(model1)$coefficients["diabetespos", "Pr(>|t|)"]
+cat("p-value:", p1_pval, "\n")
+```
+
+*State your conclusion here based on the p-value. If p < 0.05, reject $H_0$ and conclude there is a statistically significant difference in blood pressure between diabetics and non-diabetics. Otherwise, fail to reject $H_0$.*
+
+
+## Problem 2 – Covariate Selection via AIC
+
+### Exploratory Plots
+
+```{r p2-scatterplots, fig.width=10, fig.height=8}
+covariates <- c("glucose", "insulin", "triceps", "mass", "age")
+
+plots <- lapply(covariates, function(var) {
+  ggplot(pima, aes_string(x = var, y = "pressure")) +
+    geom_point(alpha = 0.3, size = 1) +
+    geom_smooth(method = "lm", se = TRUE, color = "steelblue") +
+    labs(title = paste("Pressure vs", var)) +
+    theme_minimal()
+})
+
+library(gridExtra)
+do.call(grid.arrange, c(plots, ncol = 2))
+```
+
+From the scatterplots, variables that show a clear linear trend with pressure (positive or negative slope, tighter scatter) are good candidates. Typical candidates include **mass** and **age**, which tend to show positive associations with blood pressure. **glucose** may show a modest trend. **insulin** and **triceps** often show weaker or noisier relationships.
+
+### AIC-Based Model Selection
+
+We use `step()` (stepwise AIC) starting from the full model with all candidate covariates plus diabetes:
+
+```{r p2-aic}
+full_model <- lm(pressure ~ diabetes + glucose + insulin + triceps + mass + age,
+                 data = pima)
+summary(full_model)
+
+# Stepwise selection (both directions)
+best_model <- step(full_model, direction = "both", trace = 1)
+summary(best_model)
+```
+
+```{r p2-aic-compare}
+# Manual AIC comparison of key models for reference
+cat("Full model AIC:", AIC(full_model), "\n")
+cat("Best model AIC:", AIC(best_model), "\n")
+```
+
+The final model selected by `step()` is reported above. The model with the lowest AIC is preferred.
+
+
+## Problem 3 – Testing Diabetes Effect in the Best Model
+
+Using the best model from Problem 2, we test the same hypotheses as Problem 1:
+
+**Hypotheses:**
+
+- $H_0$: After controlling for the selected covariates, there is no difference in mean blood pressure between people with and without diabetes ($\beta_{\text{diabetes}} = 0$).
+- $H_A$: There is a difference ($\beta_{\text{diabetes}} \neq 0$).
+- $\alpha = 0.05$
+
+```{r p3-test}
+summary(best_model)
+```
+
+```{r p3-pval}
+# Extract the p-value for diabetespos from the best model
+if ("diabetespos" %in% rownames(summary(best_model)$coefficients)) {
+  p3_pval <- summary(best_model)$coefficients["diabetespos", "Pr(>|t|)"]
+  cat("p-value for diabetes (best model):", p3_pval, "\n")
+} else {
+  cat("diabetes was dropped during model selection (not in final model)\n")
+}
+```
+
+### Comparison with Problem 1
+
+```{r p3-compare}
+cat("Problem 1 p-value (simple model):", p1_pval, "\n")
+cat("Problem 3 p-value (adjusted model):",
+    ifelse("diabetespos" %in% rownames(summary(best_model)$coefficients),
+           summary(best_model)$coefficients["diabetespos", "Pr(>|t|)"],
+           "diabetes dropped from model"), "\n")
+```
+
+*If the results differ (e.g., diabetes was significant in the simple model but not after adjusting for covariates), this suggests that the apparent relationship between diabetes and blood pressure in Problem 1 was confounded by variables like mass, age, or glucose. Once these covariates are accounted for, the independent effect of diabetes status on blood pressure diminishes. This is a classic example of Simpson's paradox / confounding: variables associated with both diabetes and blood pressure can create a spurious or inflated bivariate association.*
+
+
+---
+
+# Part B – Trump Tweets
+
+## Problem 4 – Text Processing & Top 20 Terms
+
+```{r p4-import}
+# Import preserving tweet IDs as character (they are large integers)
+tweets <- read_csv("twitter2020/realDonaldTrump-20201106.csv",
+                   col_types = cols(id = col_character()))
+glimpse(tweets)
+```
+
+```{r p4-process}
+# Filter: no retweets, only tweets with spaces (multi-word tweets)
+tweets_filtered <- tweets %>%
+  filter(!isRetweet) %>%
+  filter(str_detect(text, " "))
+
+# Tokenize using regex to split on whitespace
+tokens <- tweets_filtered %>%
+  unnest_tokens(word, text, token = "regex", pattern = "\\s+")
+
+# Remove stop words and the token "rt"
+data("stop_words")
+tokens <- tokens %>%
+  anti_join(stop_words, by = "word") %>%
+  filter(word != "rt")
+
+# Remove variations of Donald Trump's name
+trump_names <- c("donald", "trump", "donaldtrump", "realdonaldtrump",
+                 "trump's", "donald's", "trumps", "donalds")
+tokens <- tokens %>%
+  filter(!word %in% trump_names)
+
+# Remove URLs and @usernames
+tokens <- tokens %>%
+  filter(!str_detect(word, "^https?://")) %>%
+  filter(!str_detect(word, "^http")) %>%
+  filter(!str_detect(word, "^@"))
+
+# Replace all punctuation EXCEPT # with empty strings
+tokens <- tokens %>%
+  mutate(word = str_replace_all(word, "[^#[:alnum:]]", ""))
+
+# Remove zero-length tokens
+tokens <- tokens %>%
+  filter(nchar(word) > 0)
+
+head(tokens, 20)
+```
+
+### Top 20 Most Common Terms
+
+```{r p4-viz, fig.width=8, fig.height=6}
+top20 <- tokens %>%
+  count(word, sort = TRUE) %>%
+  slice_head(n = 20) %>%
+  mutate(word = fct_reorder(word, n))
+
+ggplot(top20, aes(x = n, y = word)) +
+  geom_col(fill = "steelblue") +
+  labs(title = "Top 20 Most Common Terms in @realDonaldTrump Tweets",
+       x = "Frequency", y = NULL) +
+  theme_minimal()
+```
+
+
+## Problem 5 – Sparse Regression for Retweet Prediction (2016–2020)
+
+```{r p5-filter}
+# Reuse the already-processed tokens from Problem 4
+# (tokens already has id, retweets, date, word, etc. from unnest_tokens)
+tokens_5 <- tokens %>%
+  mutate(date = as.POSIXct(date)) %>%
+  filter(date >= "2016-01-01", date <= "2020-12-31")
+
+cat("Tokens after date filter:", nrow(tokens_5), "\n")
+cat("Unique terms:", n_distinct(tokens_5$word), "\n")
+cat("Unique tweets:", n_distinct(tokens_5$id), "\n")
+cat("Sample terms:", paste(head(unique(tokens_5$word), 10), collapse = ", "), "\n")
+```
+
+```{r p5-dtm}
+# Count term frequencies per document
+word_counts <- tokens_5 %>%
+  count(id, word)
+
+cat("Word-count rows:", nrow(word_counts), "\n")
+
+# Build sparse matrix manually with Matrix::sparseMatrix
+# (avoids potential cast_sparse issues)
+all_terms <- sort(unique(word_counts$word))
+all_ids   <- unique(word_counts$id)
+
+word_counts <- word_counts %>%
+  mutate(
+    i = match(id, all_ids),
+    j = match(word, all_terms)
+  )
+
+dtm <- sparseMatrix(
+  i = word_counts$i,
+  j = word_counts$j,
+  x = word_counts$n,
+  dims = c(length(all_ids), length(all_terms)),
+  dimnames = list(all_ids, all_terms)
+)
+
+cat("DTM dimensions:", nrow(dtm), "docs x", ncol(dtm), "terms\n")
+
+# Build response vector aligned to DTM row order
+retweet_lookup <- tokens_5 %>%
+  select(id, retweets) %>%
+  distinct()
+
+y <- retweet_lookup$retweets[match(rownames(dtm), retweet_lookup$id)]
+
+cat("Response length:", length(y), "\n")
+cat("Any NA in response:", sum(is.na(y)), "\n")
+```
+
+```{r p5-glmnet}
+# Fit cross-validated lasso
+set.seed(42)
+cv_fit <- cv.glmnet(dtm, y, alpha = 1)
+plot(cv_fit)
+cat("Best lambda (min):", cv_fit$lambda.min, "\n")
+cat("Best lambda (1se):", cv_fit$lambda.1se, "\n")
+```
+
+```{r p5-coefs, fig.width=8, fig.height=6}
+# Extract coefficients at best lambda
+coefs <- coef(cv_fit, s = "lambda.min")
+coef_df <- data.frame(
+  term = rownames(coefs),
+  coefficient = as.vector(coefs)
+) %>%
+  filter(term != "(Intercept)", coefficient != 0) %>%
+  arrange(desc(coefficient))
+
+cat("Non-zero coefficients:", nrow(coef_df), "\n")
+
+# Visualize top terms with strongest positive relationship
+top_positive <- coef_df %>%
+  filter(coefficient > 0) %>%
+  slice_head(n = 20) %>%
+  mutate(term = fct_reorder(term, coefficient))
+
+ggplot(top_positive, aes(x = coefficient, y = term)) +
+  geom_col(fill = "firebrick") +
+  labs(title = "Top 20 Terms with Strongest Positive Effect on Retweets",
+       subtitle = "Lasso regression coefficients at lambda.min",
+       x = "Coefficient", y = NULL) +
+  theme_minimal()
+```
+
+### Commentary
+
+The terms with the strongest positive coefficients indicate which words, when present in a tweet, are associated with the highest number of retweets. These terms likely reflect politically charged or emotionally provocative language, major political events (e.g., impeachment, election), or viral catchphrases. Tweets containing these terms tended to generate substantially more engagement in the form of retweets, revealing which topics resonated most strongly with Trump's audience during the 2016–2020 period.

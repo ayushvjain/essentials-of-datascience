@@ -1,0 +1,291 @@
+---
+title: "DS5110 Homework 5"
+author: "Ayush Jain"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+```
+
+# Part A
+
+## Problem 1
+
+**Data Story chosen:** Abhishek Raghuraman's Data Story (Homework 2, Part A)
+
+**Original data source:** U.S. Bureau of Labor Statistics, via the Federal Reserve Economic Data (FRED) portal.
+URL: <https://fred.stlouisfed.org/series/UNRATE>
+
+The dataset contains monthly U.S. unemployment rates. Each row represents one month and includes the date of the observation and the unemployment rate as a percentage of the labor force.
+
+```{r problem1-import}
+# Import FRED unemployment data
+url <- "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE"
+unemployment <- read_csv(url)
+
+# Rename columns to match the original Data Story
+colnames(unemployment) <- c("Date", "Rate")
+
+# Convert Date to proper date format and filter to 2000 onward
+unemployment <- unemployment %>%
+  mutate(
+    Date = as.Date(Date),
+    Year = year(Date)
+  ) %>%
+  filter(Year >= 2000)
+
+head(unemployment, 10)
+```
+
+**Preprocessing steps (as described by the original author):**
+
+1. Downloaded the data from FRED as a CSV using the direct download URL.
+2. Renamed the columns to "Date" and "Rate" for clarity.
+3. Converted the Date column to a proper R Date format.
+4. Extracted the Year and filtered the data to observations from 2000 onward.
+
+No significant challenges were encountered. The FRED CSV download provides clean data with no missing values in the filtered range.
+
+\newpage
+
+## Problem 2
+
+The original Data Story featured a single figure: a time-series area chart of the U.S. unemployment rate from 2000 to present. Key visual elements included a filled area under the line, a dashed horizontal reference line at 5%, shaded rectangles highlighting the 2008 financial crisis and the COVID-19 pandemic, and annotated text labels for both events.
+
+```{r problem2-figure, fig.width=10, fig.height=6}
+ggplot(unemployment, aes(x = Date, y = Rate)) +
+  geom_line(color = "#2C3E50", linewidth = 0.8) +
+  geom_area(fill = "#3498DB", alpha = 0.3) +
+  geom_hline(yintercept = 5, linetype = "dashed", color = "gray50", linewidth = 0.5) +
+  annotate("rect", xmin = as.Date("2007-12-01"), xmax = as.Date("2009-06-01"),
+           ymin = -Inf, ymax = Inf, fill = "red", alpha = 0.1) +
+  annotate("text", x = as.Date("2008-09-01"), y = 9.5,
+           label = "2008\nFinancial\nCrisis", size = 3, color = "gray30") +
+  annotate("rect", xmin = as.Date("2020-02-01"), xmax = as.Date("2020-04-01"),
+           ymin = -Inf, ymax = Inf, fill = "red", alpha = 0.1) +
+  annotate("text", x = as.Date("2020-03-01"), y = 12,
+           label = "COVID-19", size = 3, color = "gray30") +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y") +
+  scale_y_continuous(breaks = seq(0, 15, by = 2), limits = c(0, 15)) +
+  labs(
+    title = "U.S. Unemployment Rate (2000-Present)",
+    subtitle = "Economic shocks leave clear marks: the 2008 recession and COVID-19 pandemic",
+    x = "Year",
+    y = "Unemployment Rate (%)"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16, hjust = 0.5),
+    plot.subtitle = element_text(size = 11, hjust = 0.5, color = "gray40"),
+    panel.grid.minor = element_blank(),
+    axis.title = element_text(face = "bold")
+  )
+```
+
+The reproduction captures all major elements of the original figure: the line and area geometry, the 5% reference line, the highlighted recession bands with text annotations, and the overall minimal theme with centered titles. The data content is identical since it is drawn from the same FRED source. Minor differences may appear in the date range on the x-axis if the underlying data has been updated since the original Data Story was created.
+
+\newpage
+
+# Part B
+
+## Problem 3
+
+We load the TransPop dataset and focus on the imputed versions of the seven validated scales described on pages 26--35 of the User Guide:
+
+| Variable | Scale | Range |
+|:---------|:------|:------|
+| `LIFESAT_I` | Satisfaction with Life (SWLS) | 1--7 |
+| `SOCIALWB_I` | Social Well-Being | 1--7 |
+| `NONAFFIRM_I` | Non-affirmation of Gender Identity | 1--5 |
+| `NONDISCLOSURE_I` | Non-disclosure of Gender Identity | 1--5 |
+| `HCTHREAT_I` | Healthcare Stereotype Threat | 1--5 |
+| `KESSLER6_I` | Mental Distress/Disorder (Kessler-6) | 0--24 |
+| `EVERYDAY_I` | Everyday Discrimination | 1--4 |
+
+```{r problem3-load}
+# Load the TransPop dataset
+load("TransPopData/37938-0001-Data.rda")
+
+# Select the imputed scale variables
+scales_df <- da37938.0001 %>%
+  select(LIFESAT_I, SOCIALWB_I, NONAFFIRM_I, NONDISCLOSURE_I,
+         HCTHREAT_I, KESSLER6_I, EVERYDAY_I) %>%
+  mutate(across(everything(), as.numeric)) %>%
+  drop_na()
+
+cat("Number of complete observations:", nrow(scales_df), "\n")
+```
+
+```{r problem3-split}
+# Reproducible 50/50 train-test split
+set.seed(5110)
+n <- nrow(scales_df)
+train_idx <- sample(seq_len(n), size = floor(n / 2))
+
+train <- scales_df[train_idx, ]
+test  <- scales_df[-train_idx, ]
+
+cat("Training set size:", nrow(train), "\n")
+cat("Test set size:    ", nrow(test), "\n")
+```
+
+```{r problem3-single-predictor}
+# Candidate predictors
+predictors <- c("SOCIALWB_I", "NONAFFIRM_I", "NONDISCLOSURE_I",
+                "HCTHREAT_I", "KESSLER6_I", "EVERYDAY_I")
+
+# Fit a simple linear model for each predictor and compute test RMSE
+rmse_results <- tibble(Predictor = predictors) %>%
+  rowwise() %>%
+  mutate(
+    model = list(lm(as.formula(paste("LIFESAT_I ~", Predictor)), data = train)),
+    predictions = list(predict(model, newdata = test)),
+    RMSE = sqrt(mean((test$LIFESAT_I - predictions)^2))
+  ) %>%
+  ungroup() %>%
+  select(Predictor, RMSE) %>%
+  arrange(RMSE)
+
+rmse_results
+```
+
+```{r problem3-best}
+best_predictor <- rmse_results$Predictor[1]
+best_rmse <- rmse_results$RMSE[1]
+
+cat("Best single predictor:", best_predictor, "\n")
+cat("Test RMSE:           ", round(best_rmse, 4), "\n")
+```
+
+The best single predictor for satisfaction with life is identified by the lowest test-set RMSE among the six candidate scales. Based on the results above, the model using this predictor achieves the smallest prediction error on the held-out test set.
+
+\newpage
+
+## Problem 4
+
+We use a forward stepwise model selection strategy, starting from the best single predictor found in Problem 3 and greedily adding the predictor that most reduces test RMSE at each step, up to a maximum of 3 total predictors.
+
+**Step 1: Start with the best single predictor.**
+
+```{r problem4-step1}
+# Step 1: Best single predictor (from Problem 3)
+current_preds <- best_predictor
+remaining_preds <- setdiff(predictors, current_preds)
+
+model_1 <- lm(as.formula(paste("LIFESAT_I ~", paste(current_preds, collapse = " + "))),
+               data = train)
+pred_1 <- predict(model_1, newdata = test)
+rmse_1 <- sqrt(mean((test$LIFESAT_I - pred_1)^2))
+
+cat("Step 1 predictor(s):", current_preds, "\n")
+cat("Test RMSE:          ", round(rmse_1, 4), "\n")
+summary(model_1)
+```
+
+**Step 2: Add the second predictor.**
+
+We try adding each remaining predictor to the current model and select the one that yields the lowest test RMSE.
+
+```{r problem4-step2}
+step2_results <- tibble(Candidate = remaining_preds) %>%
+  rowwise() %>%
+  mutate(
+    formula_str = paste("LIFESAT_I ~", paste(c(current_preds, Candidate), collapse = " + ")),
+    model = list(lm(as.formula(formula_str), data = train)),
+    predictions = list(predict(model, newdata = test)),
+    RMSE = sqrt(mean((test$LIFESAT_I - predictions)^2))
+  ) %>%
+  ungroup() %>%
+  select(Candidate, RMSE) %>%
+  arrange(RMSE)
+
+step2_results
+
+# Select the best second predictor
+best_2nd <- step2_results$Candidate[1]
+current_preds <- c(current_preds, best_2nd)
+remaining_preds <- setdiff(remaining_preds, best_2nd)
+
+model_2 <- lm(as.formula(paste("LIFESAT_I ~", paste(current_preds, collapse = " + "))),
+               data = train)
+pred_2 <- predict(model_2, newdata = test)
+rmse_2 <- sqrt(mean((test$LIFESAT_I - pred_2)^2))
+
+cat("\nStep 2 predictor(s):", paste(current_preds, collapse = ", "), "\n")
+cat("Test RMSE:          ", round(rmse_2, 4), "\n")
+summary(model_2)
+```
+
+Adding the second predictor reduces the test RMSE, indicating improved predictive accuracy on unseen data.
+
+**Step 3: Add the third predictor.**
+
+```{r problem4-step3}
+step3_results <- tibble(Candidate = remaining_preds) %>%
+  rowwise() %>%
+  mutate(
+    formula_str = paste("LIFESAT_I ~", paste(c(current_preds, Candidate), collapse = " + ")),
+    model = list(lm(as.formula(formula_str), data = train)),
+    predictions = list(predict(model, newdata = test)),
+    RMSE = sqrt(mean((test$LIFESAT_I - predictions)^2))
+  ) %>%
+  ungroup() %>%
+  select(Candidate, RMSE) %>%
+  arrange(RMSE)
+
+step3_results
+
+# Select the best third predictor
+best_3rd <- step3_results$Candidate[1]
+current_preds <- c(current_preds, best_3rd)
+
+model_3 <- lm(as.formula(paste("LIFESAT_I ~", paste(current_preds, collapse = " + "))),
+               data = train)
+pred_3 <- predict(model_3, newdata = test)
+rmse_3 <- sqrt(mean((test$LIFESAT_I - pred_3)^2))
+
+cat("\nStep 3 predictor(s):", paste(current_preds, collapse = ", "), "\n")
+cat("Test RMSE:          ", round(rmse_3, 4), "\n")
+summary(model_3)
+```
+
+**Summary of forward stepwise selection:**
+
+```{r problem4-summary}
+stepwise_summary <- tibble(
+  Step = 1:3,
+  Predictors = c(
+    best_predictor,
+    paste(best_predictor, "+", best_2nd),
+    paste(best_predictor, "+", best_2nd, "+", best_3rd)
+  ),
+  Test_RMSE = c(rmse_1, rmse_2, rmse_3)
+)
+stepwise_summary
+```
+
+The best 3 predictors for life satisfaction among trans people, selected through forward stepwise model selection based on test-set RMSE, are listed in the order they were added to the model. Each additional predictor improved the model's out-of-sample prediction accuracy.
+
+\newpage
+
+## Problem 5
+
+```{r problem5-check}
+cat("Number of candidate predictors:", length(predictors), "\n")
+cat("Training set size:             ", nrow(train), "\n")
+```
+
+Using only these scales, it is **not** particularly reasonable to build a model with more than 3 predictors for the following reasons:
+
+1. **Limited number of candidate predictors.** There are only 6 candidate predictors available (excluding the response variable). A model with more than 3 predictors would use more than half of the available features, leaving very few degrees of freedom for meaningful model comparison.
+
+2. **Diminishing returns.** As demonstrated in Problem 4, each additional predictor typically provides a smaller marginal improvement in RMSE. Beyond 3 predictors, the incremental gains in prediction accuracy are likely to be negligible relative to the added model complexity.
+
+3. **Overfitting risk.** Adding more predictors to a linear model with a limited sample size (recall we are using a 50/50 split) increases the risk of overfitting to the training data. A model that fits training noise rather than signal will generalize poorly to new observations.
+
+4. **Multicollinearity.** Several of these scales measure related constructs (e.g., non-affirmation, non-disclosure, healthcare stereotype threat, and everyday discrimination all relate to minority stress). Adding highly correlated predictors inflates variance in coefficient estimates and can degrade test-set performance.
+
+Therefore, a model with 3 predictors strikes a reasonable balance between predictive power and parsimony for this set of scales.

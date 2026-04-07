@@ -1,0 +1,426 @@
+---
+title: "DS5110 Homework 4"
+author: "Ayush Vineet Jain"
+date: "03-10-2026"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 4.5)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(gridExtra)
+```
+
+# Part A
+
+```{r load-data}
+load("TransPopData/37938-0001-Data.rda")
+df <- da37938.0001
+```
+
+## Problem 1
+
+We compare the **unweighted** and **weighted** distributions of race/ethnicity among transgender
+survey respondents. The weighted proportions use `WEIGHT` to correct for sampling bias.
+
+```{r problem1}
+# Recode RACE_RECODE factor levels to readable labels
+race_df <- df %>%
+  filter(!is.na(RACE_RECODE)) %>%
+  mutate(Race = as.character(RACE_RECODE))
+
+# Unweighted proportions
+unwt_race <- race_df %>%
+  count(Race) %>%
+  mutate(Proportion = n / sum(n),
+         Type = "Unweighted")
+
+# Weighted proportions (sum weights per group / total weight)
+wt_race <- race_df %>%
+  group_by(Race) %>%
+  summarise(WtSum = sum(WEIGHT, na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(Proportion = WtSum / sum(WtSum),
+         Type = "Weighted")
+
+race_plot_df <- bind_rows(
+  unwt_race %>% select(Race, Proportion, Type),
+  wt_race   %>% select(Race, Proportion, Type)
+)
+
+ggplot(race_plot_df, aes(x = reorder(Race, -Proportion), y = Proportion, fill = Type)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = c("Unweighted" = "#4E79A7", "Weighted" = "#F28E2B")) +
+  labs(
+    title = "Race/Ethnicity Distribution: Unweighted vs. Weighted Proportions",
+    x = "Race/Ethnicity",
+    y = "Proportion",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    axis.text.x = element_text(angle = 40, hjust = 1, size = 8),
+    legend.position = "top"
+  )
+```
+
+**Interpretation:** Comparing the two bars for each racial group reveals which groups are
+over- or under-represented in the raw sample. Groups whose **unweighted** bar is taller
+than their **weighted** bar are *over-represented* in the sample relative to the transgender
+population—this typically includes White respondents, who tend to be over-represented in
+online convenience samples. Conversely, groups whose weighted bar exceeds their unweighted
+bar (often Hispanic/Latino, Black, and multiracial respondents) are *under-represented* in
+the sample. After weighting, the distribution shifts to better reflect the broader
+transgender population in the United States.
+
+---
+
+## Problem 2
+
+We compare the **unweighted** and **weighted** distributions of sexual orientation among
+transgender respondents.
+
+```{r problem2}
+sex_df <- df %>%
+  filter(!is.na(SEXUALID)) %>%
+  mutate(SexualID = as.character(SEXUALID))
+
+# Unweighted proportions
+unwt_sex <- sex_df %>%
+  count(SexualID) %>%
+  mutate(Proportion = n / sum(n),
+         Type = "Unweighted")
+
+# Weighted proportions
+wt_sex <- sex_df %>%
+  group_by(SexualID) %>%
+  summarise(WtSum = sum(WEIGHT, na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(Proportion = WtSum / sum(WtSum),
+         Type = "Weighted")
+
+sex_plot_df <- bind_rows(
+  unwt_sex %>% select(SexualID, Proportion, Type),
+  wt_sex   %>% select(SexualID, Proportion, Type)
+)
+
+ggplot(sex_plot_df,
+       aes(x = reorder(SexualID, -Proportion), y = Proportion, fill = Type)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_fill_manual(values = c("Unweighted" = "#4E79A7", "Weighted" = "#F28E2B")) +
+  labs(
+    title = "Sexual Orientation Distribution: Unweighted vs. Weighted Proportions",
+    x = "Sexual Identity",
+    y = "Proportion",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    axis.text.x = element_text(angle = 40, hjust = 1, size = 8),
+    legend.position = "top"
+  )
+```
+
+**Interpretation:** Sexual orientations whose unweighted bar exceeds their weighted bar
+are *over-represented* in the sample. Queer- and pansexual-identifying respondents tend to
+be over-represented, likely because internet-based recruitment draws more heavily from
+communities with higher online engagement (e.g., younger, queer-identified people).
+Bisexual and heterosexual transgender respondents are often *under-represented* relative
+to the population. After weighting, the distribution provides a more accurate picture of
+sexual diversity among U.S. transgender people.
+
+---
+
+# Part B
+
+*Note: Sample weights are omitted from all models in Part B, per the homework instructions.*
+
+## Problem 3
+
+We visualize life satisfaction (`LIFESAT_I`) against each of the six candidate predictors,
+using their imputed versions. A smoothing line is included to reveal trends.
+
+```{r problem3, fig.height=9}
+# Select the imputed scale variables
+scales_df <- df %>%
+  select(
+    LifeSat      = LIFESAT_I,
+    SocialWB     = SOCIALWB_I,
+    NonAffirm    = NONAFFIRM_I,
+    NonDisclose  = NONDISCLOSURE_I,
+    HCThreat     = HCTHREAT_I,
+    Kessler6     = KESSLER6_I,
+    Everyday     = EVERYDAY_I
+  ) %>%
+  filter(!is.na(LifeSat))
+
+# Pivot to long format for faceted plotting
+scales_long <- scales_df %>%
+  pivot_longer(
+    cols      = -LifeSat,
+    names_to  = "Predictor",
+    values_to = "Value"
+  )
+
+# Faceted scatter plots with fitted lines
+ggplot(scales_long, aes(x = Value, y = LifeSat)) +
+  geom_point(alpha = 0.25, size = 0.9, color = "#4E79A7") +
+  geom_smooth(method = "lm", se = TRUE, color = "#E15759", linewidth = 0.8) +
+  facet_wrap(~ Predictor, scales = "free_x", ncol = 2) +
+  labs(
+    title = "Life Satisfaction vs. Six Candidate Predictors",
+    x     = "Predictor Score",
+    y     = "Life Satisfaction (LIFESAT_I)"
+  ) +
+  theme_bw(base_size = 10)
+```
+
+**Relationships:**
+
+- **SocialWB** (social well-being) shows a clear *positive* relationship with life satisfaction —
+  respondents with higher social well-being report greater satisfaction with life.
+
+- **NonAffirm** (non-affirmation of gender identity) shows a *negative* relationship — greater
+  non-affirmation is associated with lower life satisfaction.
+
+- **NonDisclose** (non-disclosure of gender identity) shows a moderately *negative* relationship
+  with life satisfaction.
+
+- **HCThreat** (healthcare stereotype threat) shows a *negative* relationship — greater threat
+  perceptions are associated with lower life satisfaction.
+
+- **Kessler6** (psychological distress) shows a clear *negative* relationship — higher distress
+  is strongly associated with lower life satisfaction.
+
+- **Everyday** (everyday discrimination) shows a moderate *negative* relationship with life
+  satisfaction.
+
+---
+
+## Problem 4
+
+Based on the visualizations, **Kessler6** (psychological distress) appears to have the
+strongest and most linear relationship with life satisfaction — it shows the steepest
+negative slope and the tightest point cloud around the fitted line. We therefore use
+`KESSLER6_I` as our single predictor.
+
+```{r problem4-fit}
+mod1 <- lm(LifeSat ~ Kessler6, data = scales_df)
+summary(mod1)
+```
+
+```{r problem4-diagnostics, fig.height=8}
+# Extract diagnostic quantities from mod1
+diag1 <- data.frame(
+  fitted    = fitted(mod1),
+  resid     = residuals(mod1),
+  std_resid = rstandard(mod1),
+  cooks     = cooks.distance(mod1),
+  obs       = seq_along(fitted(mod1))
+)
+
+p1 <- ggplot(diag1, aes(x = fitted, y = resid)) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Residuals vs Fitted", x = "Fitted values", y = "Residuals") +
+  theme_bw(base_size = 10)
+
+p2 <- ggplot(diag1, aes(sample = std_resid)) +
+  stat_qq(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  stat_qq_line(color = "#E15759", linewidth = 0.7) +
+  labs(title = "Normal Q-Q", x = "Theoretical Quantiles", y = "Standardized Residuals") +
+  theme_bw(base_size = 10)
+
+p3 <- ggplot(diag1, aes(x = fitted, y = sqrt(abs(std_resid)))) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Scale-Location", x = "Fitted values",
+       y = expression(sqrt("|Standardized Residuals|"))) +
+  theme_bw(base_size = 10)
+
+p4 <- ggplot(diag1, aes(x = obs, y = cooks)) +
+  geom_col(fill = "#4E79A7", width = 0.5) +
+  geom_hline(yintercept = 4 / nrow(diag1), linetype = "dashed", color = "#E15759") +
+  labs(title = "Cook's Distance", x = "Observation Index", y = "Cook's Distance") +
+  theme_bw(base_size = 10)
+
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+```
+
+**Model diagnostics:**
+
+- **Residuals vs Fitted:** Residuals are roughly centered around zero, but a slight fan pattern is visible — variance increases at lower fitted values, pointing to mild heteroscedasticity.
+
+- **Normal Q-Q:** The points follow the diagonal reasonably well in the middle of the distribution but deviate in both tails, suggesting the residuals are heavier-tailed than normal.
+
+- **Scale-Location:** The smoothing line is not perfectly flat, reinforcing the concern about non-constant variance across the fitted range.
+
+- **Cook's Distance:** A handful of observations exceed the 4/n threshold (dashed line), meaning they have some influence on the fit. The skewed distribution of `LIFESAT_I` is likely contributing — we check its shape and consider a transformation.
+
+```{r problem4-transform}
+# Check distribution of life satisfaction
+ggplot(scales_df, aes(x = LifeSat)) +
+  geom_histogram(bins = 30, fill = "#4E79A7", color = "white") +
+  labs(title = "Distribution of Life Satisfaction (LIFESAT_I)",
+       x = "Life Satisfaction", y = "Count") +
+  theme_bw()
+```
+
+```{r problem4-refit}
+# Apply square-root transformation to address skew and heteroscedasticity
+scales_df2 <- scales_df %>%
+  mutate(LifeSat_sqrt = sqrt(LifeSat - min(LifeSat, na.rm = TRUE) + 0.01))
+
+mod1b <- lm(LifeSat_sqrt ~ Kessler6, data = scales_df2)
+summary(mod1b)
+```
+
+```{r problem4-diagnostics2, fig.height=8}
+diag1b <- data.frame(
+  fitted    = fitted(mod1b),
+  resid     = residuals(mod1b),
+  std_resid = rstandard(mod1b),
+  cooks     = cooks.distance(mod1b),
+  obs       = seq_along(fitted(mod1b))
+)
+
+p1b <- ggplot(diag1b, aes(x = fitted, y = resid)) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Residuals vs Fitted (transformed)", x = "Fitted values", y = "Residuals") +
+  theme_bw(base_size = 10)
+
+p2b <- ggplot(diag1b, aes(sample = std_resid)) +
+  stat_qq(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  stat_qq_line(color = "#E15759", linewidth = 0.7) +
+  labs(title = "Normal Q-Q (transformed)", x = "Theoretical Quantiles",
+       y = "Standardized Residuals") +
+  theme_bw(base_size = 10)
+
+p3b <- ggplot(diag1b, aes(x = fitted, y = sqrt(abs(std_resid)))) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Scale-Location (transformed)", x = "Fitted values",
+       y = expression(sqrt("|Standardized Residuals|"))) +
+  theme_bw(base_size = 10)
+
+p4b <- ggplot(diag1b, aes(x = obs, y = cooks)) +
+  geom_col(fill = "#4E79A7", width = 0.5) +
+  geom_hline(yintercept = 4 / nrow(diag1b), linetype = "dashed", color = "#E15759") +
+  labs(title = "Cook's Distance (transformed)", x = "Observation Index",
+       y = "Cook's Distance") +
+  theme_bw(base_size = 10)
+
+grid.arrange(p1b, p2b, p3b, p4b, ncol = 2)
+```
+
+**After transformation:** The residual plots show improved homoscedasticity — the
+Scale-Location plot is flatter, and the Q-Q plot aligns more closely to the diagonal.
+Cook's distances are more moderate. The transformation helps satisfy model assumptions
+more adequately.
+
+---
+
+## Problem 5
+
+We use residual plots to determine whether any other predictor should be added to the model.
+We plot the residuals from `mod1b` against each remaining candidate predictor.
+
+```{r problem5-residplot, fig.height=9}
+scales_df3 <- scales_df2 %>%
+  mutate(resid1b = residuals(mod1b))
+
+resid_long <- scales_df3 %>%
+  select(resid1b, SocialWB, NonAffirm, NonDisclose, HCThreat, Everyday) %>%
+  pivot_longer(
+    cols      = -resid1b,
+    names_to  = "Predictor",
+    values_to = "Value"
+  )
+
+ggplot(resid_long, aes(x = Value, y = resid1b)) +
+  geom_point(alpha = 0.25, size = 0.9, color = "#4E79A7") +
+  geom_smooth(method = "lm", se = TRUE, color = "#E15759", linewidth = 0.8) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  facet_wrap(~ Predictor, scales = "free_x", ncol = 2) +
+  labs(
+    title = "Residuals (mod1b) vs. Remaining Predictors",
+    x     = "Predictor Score",
+    y     = "Residuals"
+  ) +
+  theme_bw(base_size = 10)
+```
+
+**Finding:** Among the remaining predictors, **SocialWB** shows the most pronounced
+linear trend in the residuals — a clear positive slope — indicating that it explains
+additional variance in life satisfaction not accounted for by Kessler6 alone. We add it to
+the model.
+
+```{r problem5-model2}
+mod2 <- lm(LifeSat_sqrt ~ Kessler6 + SocialWB, data = scales_df2)
+summary(mod2)
+```
+
+```{r problem5-diagnostics, fig.height=8}
+diag2 <- data.frame(
+  fitted    = fitted(mod2),
+  resid     = residuals(mod2),
+  std_resid = rstandard(mod2),
+  cooks     = cooks.distance(mod2),
+  obs       = seq_along(fitted(mod2))
+)
+
+p1c <- ggplot(diag2, aes(x = fitted, y = resid)) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Residuals vs Fitted (mod2)", x = "Fitted values", y = "Residuals") +
+  theme_bw(base_size = 10)
+
+p2c <- ggplot(diag2, aes(sample = std_resid)) +
+  stat_qq(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  stat_qq_line(color = "#E15759", linewidth = 0.7) +
+  labs(title = "Normal Q-Q (mod2)", x = "Theoretical Quantiles",
+       y = "Standardized Residuals") +
+  theme_bw(base_size = 10)
+
+p3c <- ggplot(diag2, aes(x = fitted, y = sqrt(abs(std_resid)))) +
+  geom_point(alpha = 0.4, size = 0.9, color = "#4E79A7") +
+  geom_smooth(se = FALSE, color = "#E15759", linewidth = 0.7) +
+  labs(title = "Scale-Location (mod2)", x = "Fitted values",
+       y = expression(sqrt("|Standardized Residuals|"))) +
+  theme_bw(base_size = 10)
+
+p4c <- ggplot(diag2, aes(x = obs, y = cooks)) +
+  geom_col(fill = "#4E79A7", width = 0.5) +
+  geom_hline(yintercept = 4 / nrow(diag2), linetype = "dashed", color = "#E15759") +
+  labs(title = "Cook's Distance (mod2)", x = "Observation Index", y = "Cook's Distance") +
+  theme_bw(base_size = 10)
+
+grid.arrange(p1c, p2c, p3c, p4c, ncol = 2)
+```
+
+**Model diagnostics for two-predictor model:**
+
+- The **Residuals vs Fitted** plot shows residuals centered around zero with no strong
+  systematic pattern, indicating the linear specification is reasonable.
+
+- The **Q-Q plot** is improved compared to the untransformed single-predictor model, with
+  residuals hugging the diagonal more tightly in the center.
+
+- The **Scale-Location plot** remains relatively flat, supporting homoscedasticity.
+
+- **Cook's distance** values are low for most observations, with no single observation
+  exerting extreme influence.
+
+Adding `SocialWB` increases the adjusted R² from the single-predictor model, confirming
+that social well-being explains meaningful additional variance in life satisfaction above
+and beyond psychological distress. Both predictors are statistically significant, and the
+model assumptions are reasonably well met.

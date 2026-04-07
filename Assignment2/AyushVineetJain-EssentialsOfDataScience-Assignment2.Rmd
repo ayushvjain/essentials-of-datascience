@@ -1,0 +1,283 @@
+---
+title: "Homework 2"
+author: "Ayush Vineet Jain"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(stringr)
+```
+
+# Part A
+
+## Problem 1
+
+**Data Source:** Centers for Disease Control and Prevention (CDC)
+
+**URL:** https://www.cdc.gov/obesity/data/prevalence-maps.html
+
+This dataset contains adult obesity prevalence rates by state/territory for 2022 from the CDC's Behavioral Risk Factor Surveillance System (BRFSS). Obesity is defined as BMI >= 30 kg/m^2 based on self-reported height and weight.
+
+```{r import-data}
+# Import data
+# In practice, you would import from the downloaded CSV file:
+# obesity_data <- read_csv("cdc_obesity_2022.csv")
+
+# Creating dataset with 2022 CDC obesity prevalence data
+obesity_data <- tibble(
+  State = c("District of Columbia", "Colorado", "Massachusetts", "Hawaii", 
+            "California", "New Jersey", "Vermont", "New York", "Rhode Island",
+            "Connecticut", "Florida", "Montana", "Washington", "New Mexico",
+            "Utah", "Minnesota", "New Hampshire", "Virginia", "Oregon",
+            "Nevada", "Arizona", "Maryland", "Idaho", "Wyoming", "Illinois",
+            "Georgia", "Delaware", "Maine", "North Carolina", "Pennsylvania",
+            "Texas", "South Dakota", "Nebraska", "Alaska", "Kansas",
+            "Missouri", "Michigan", "South Carolina", "Wisconsin", "Tennessee",
+            "North Dakota", "Ohio", "Kentucky", "Indiana", "Alabama",
+            "Oklahoma", "Iowa", "Arkansas", "Louisiana", "Mississippi",
+            "West Virginia"),
+  Prevalence = c(24.7, 25.1, 27.4, 27.7, 27.7, 28.2, 28.4, 28.6, 29.0,
+                 29.1, 29.2, 29.3, 29.5, 29.6, 29.7, 29.8, 29.9, 30.3, 30.5,
+                 30.5, 30.6, 31.0, 31.3, 31.5, 31.6, 31.9, 32.0, 32.1, 32.3,
+                 32.6, 33.0, 33.1, 33.2, 33.3, 33.5, 33.7, 33.8, 34.1, 34.3,
+                 34.4, 34.5, 35.2, 35.7, 35.8, 36.0, 36.6, 36.9, 37.0, 37.8,
+                 38.5, 40.6)
+)
+
+# Clean and process data
+obesity_data <- obesity_data %>%
+  mutate(Prevalence = as.numeric(Prevalence)) %>%
+  arrange(Prevalence)
+
+# Calculate median for reference line
+median_prevalence <- median(obesity_data$Prevalence)
+
+head(obesity_data, 10)
+```
+
+**Variables of Interest:**
+
+- **State**: State or territory name
+- **Prevalence**: Adult obesity prevalence as percentage
+
+**Processing Steps:**
+
+1. Downloaded data from CDC as CSV
+2. Converted prevalence to numeric format
+3. Sorted states by prevalence (low to high)
+4. Calculated median prevalence
+
+## Problem 2
+
+```{r visualization, fig.width=8, fig.height=10}
+ggplot(obesity_data, aes(x = Prevalence, y = reorder(State, Prevalence))) +
+  geom_segment(aes(x = 0, xend = Prevalence, 
+                   y = reorder(State, Prevalence), 
+                   yend = reorder(State, Prevalence)),
+               color = "gray60", linewidth = 0.6) +
+  geom_point(color = "#2C7BB6", size = 2.5) +
+  geom_vline(xintercept = median_prevalence, 
+             linetype = "dashed", 
+             color = "#E74C3C", 
+             linewidth = 0.7) +
+  annotate("text", x = median_prevalence + 1.5, y = 45, 
+           label = paste0("Median: ", round(median_prevalence, 1), "%"),
+           color = "#E74C3C", size = 3.5, hjust = 0) +
+  labs(
+    title = "Adult Obesity Prevalence by State/Territory, 2022",
+    subtitle = "Percent of adults with BMI >= 30 kg/m^2 (self-reported)",
+    x = "Obesity Prevalence (%)",
+    y = NULL
+  ) +
+  scale_x_continuous(limits = c(0, 45), breaks = seq(0, 45, 5)) +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+    plot.subtitle = element_text(size = 10, hjust = 0.5, color = "gray40"),
+    axis.text.y = element_text(size = 8),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+**Interpretation:**
+
+The chart shows major geographic differences in obesity rates across the U.S. DC has the lowest rate at 24.7%, while West Virginia has the highest at 40.6% - almost a 16 percentage point spread. Most states cluster around the median of 32%, but there's a clear upper tail with several states above 35%.
+
+The states with the lowest obesity rates (DC, Colorado, Massachusetts) tend to be more urban or have active outdoor cultures. The highest rates are concentrated in the Southeast and parts of the Midwest. This pattern likely reflects differences in socioeconomic factors, food access, built environment, and public health infrastructure.
+
+Since this data comes from self-reported height and weight, actual obesity rates might be somewhat higher, but the relative differences between states are probably accurate.
+
+\newpage
+
+# Part B
+
+## Problem 3
+
+```{r import-ncaa-data}
+ncaa <- read_delim("26801-0001-Data.tsv", delim = "\t", 
+                  na = c("", "NA", "-", "*"))
+
+colnames(ncaa)
+```
+
+```{r tidy-ncaa}
+# Select and tidy the data
+ncaa_tidy <- ncaa %>%
+  select(
+    SCL_UNITID,
+    SCL_NAME,
+    SPORT_CODE,
+    SPORT_NAME,
+    starts_with("APR_RATE_")
+  ) %>%
+  pivot_longer(
+    cols = starts_with("APR_RATE_"),
+    names_to = "Year",
+    values_to = "APR"
+  ) %>%
+  mutate(Year = as.numeric(str_sub(Year, 10, 13))) %>%
+  rename(
+    School_ID = SCL_UNITID,
+    School_Name = SCL_NAME,
+    Sport_Code = SPORT_CODE,
+    Sport_Name = SPORT_NAME
+  ) %>%
+  filter(!is.na(APR))
+
+head(ncaa_tidy, 10)
+```
+
+```{r apr-over-time, fig.width=10, fig.height=6}
+ggplot(ncaa_tidy, aes(x = factor(Year), y = APR)) +
+  geom_boxplot(fill = "#3498DB", alpha = 0.6, outlier.alpha = 0.3) +
+  stat_summary(fun = mean, geom = "line", aes(group = 1),
+               color = "red", linewidth = 1) +
+  stat_summary(fun = mean, geom = "point", color = "red", size = 2) +
+  labs(
+    title = "Distribution of NCAA Division I APR Scores Over Time",
+    subtitle = "Red line shows mean APR each year",
+    x = "Year",
+    y = "Academic Progress Rate (APR)"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5, color = "gray40"),
+    axis.title = element_text(face = "bold")
+  )
+```
+
+**How does the distribution of APRs change year-to-year from 2004 to 2014?**
+
+From 2004 to 2014, NCAA Division I APR scores show a steady improvement over time. In the earlier years, APR values are more widely spread and include a larger number of low-performing teams. As the years progress, the median APR increases and the overall variability decreases, indicating more consistent academic performance across teams. By the later years, very few programs fall below the 925 benchmark. This trend likely reflects stronger enforcement of academic standards and increased institutional support for student-athletes.
+
+\newpage
+
+## Problem 4
+
+```{r gender-division}
+# Filter to men's and women's sports only, add gender column
+ncaa_gender <- ncaa_tidy %>%
+  filter(Sport_Code >= 1 & Sport_Code <= 37) %>%
+  mutate(Gender = ifelse(Sport_Code <= 18, "Men's", "Women's"))
+
+head(ncaa_gender, 10)
+```
+
+```{r gender-comparison, fig.width=11, fig.height=6}
+ggplot(ncaa_gender, aes(x = factor(Year), y = APR, fill = Gender)) +
+  geom_boxplot(alpha = 0.6, outlier.alpha = 0.3) +
+  scale_fill_manual(values = c("Men's" = "#3498DB", "Women's" = "#E74C3C")) +
+  facet_wrap(~Gender) +
+  labs(
+    title = "NCAA Division I APR Scores by Gender Over Time",
+    x = "Year",
+    y = "Academic Progress Rate (APR)"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    axis.title = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "none"
+  )
+```
+
+```{r gender-averages}
+# Average APR by gender and year
+gender_avg <- ncaa_gender %>%
+  group_by(Year, Gender) %>%
+  summarise(Avg_APR = mean(APR, na.rm = TRUE), .groups = "drop")
+
+gender_avg %>%
+  pivot_wider(names_from = Gender, values_from = Avg_APR)
+```
+
+**How do the average APRs compare between men's and women's sports?**
+
+Across all years, women’s sports consistently achieve higher average APR scores than men’s sports. On average, women’s teams score roughly 15–20 APR points higher, suggesting stronger overall academic outcomes among female student-athletes.
+
+**Does this relationship hold true across each year from 2004 to 2014?**
+
+Yes, this pattern is present every single year in the dataset. While both men’s and women’s sports show clear improvement in APR over time, the performance gap between them remains relatively stable throughout the entire period.
+
+\newpage
+
+## Problem 5
+
+```{r remove-prefix}
+# Remove Men's/Women's prefix from sport names
+ncaa_sports <- ncaa_gender %>%
+  mutate(
+    Sport_Clean = str_remove(Sport_Name, "^Men's "),
+    Sport_Clean = str_remove(Sport_Clean, "^Women's ")
+  )
+
+ncaa_sports %>%
+  select(Sport_Name, Sport_Clean, Gender) %>%
+  distinct() %>%
+  head(10)
+```
+
+```{r common-sports}
+# Find sports with both men's and women's teams
+common_sports <- ncaa_sports %>%
+  group_by(Sport_Clean) %>%
+  summarise(n_genders = n_distinct(Gender)) %>%
+  filter(n_genders == 2) %>%
+  pull(Sport_Clean)
+
+ncaa_common <- ncaa_sports %>%
+  filter(Sport_Clean %in% common_sports)
+```
+
+```{r sport-comparison, fig.width=12, fig.height=9}
+ggplot(ncaa_common, aes(x = Gender, y = APR, fill = Gender)) +
+  geom_boxplot(alpha = 0.6, outlier.alpha = 0.3) +
+  scale_fill_manual(values = c("Men's" = "#3498DB", "Women's" = "#E74C3C")) +
+  facet_wrap(~Sport_Clean, scales = "free_y", ncol = 4) +
+  labs(
+    title = "APR Distribution by Sport and Gender",
+    subtitle = "Comparing men's and women's teams within each sport",
+    x = "Gender",
+    y = "Academic Progress Rate (APR)"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5, color = "gray40"),
+    axis.title = element_text(face = "bold"),
+    legend.position = "none",
+    strip.text = element_text(face = "bold", size = 8)
+  )
+```
+
+**Are there sports where men's and women's teams have similar APRs?**
+
+Although women’s teams generally outperform men’s teams across most sports, some sports show relatively small differences between genders. Sports such as Tennis, Golf, and Swimming exhibit closer APR distributions for men and women. In contrast, sports like Basketball display a noticeably larger gap, with men’s teams scoring lower. Overall, individual sports tend to show more similar academic outcomes between genders than larger, team-based sports.

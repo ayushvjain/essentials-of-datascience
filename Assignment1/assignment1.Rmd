@@ -1,0 +1,194 @@
+---
+title: "DS5110 Homework 1"
+author: "Ayush Vineet Jain"
+date: "16 January 2026"
+output: "pdf_document"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(ggplot2)
+library(fivethirtyeight)
+```
+
+# Part A
+
+## Problem 1
+
+We create a function that samples a subset of a data.frame while randomly introducing missing values.
+
+```{r problem1}
+sampleNA <- function(data, n = 10, p = 0.1) {
+  # Sample n rows from the data
+  sampled_rows <- sample(nrow(data), size = n, replace = FALSE)
+  sampled_data <- data[sampled_rows, , drop = FALSE]
+  
+  # For each column, replace proportion p of values with NA
+  for (col in seq_along(sampled_data)) {
+    n_to_replace <- round(n * p)
+    if (n_to_replace > 0) {
+      indices_to_replace <- sample(n, size = n_to_replace, replace = FALSE)
+      sampled_data[indices_to_replace, col] <- NA
+    }
+  }
+  
+  return(sampled_data)
+}
+
+# Demonstration
+set.seed(1)
+sampleNA(iris, n = 6, p = 0.4)
+
+set.seed(1)
+sampleNA(iris, n = 4, p = 0.5)
+```
+
+## Problem 2
+
+We create a function to impute missing values using median/mean for continuous variables and mode for categorical variables.
+
+```{r problem2}
+# Helper function to calculate mode
+get_mode <- function(x) {
+  x <- x[!is.na(x)]
+  uniq_vals <- unique(x)
+  uniq_vals[which.max(tabulate(match(x, uniq_vals)))]
+}
+
+imputeNA <- function(data, use.mean = FALSE) {
+  # Create a copy of the data
+  imputed_data <- data
+  
+  # Iterate through each column
+  for (col in seq_along(imputed_data)) {
+    col_data <- imputed_data[[col]]
+    
+    # Check if there are any NAs in the column
+    if (any(is.na(col_data))) {
+      # Handle numeric columns
+      if (is.numeric(col_data)) {
+        if (use.mean) {
+          imputed_value <- mean(col_data, na.rm = TRUE)
+        } else {
+          imputed_value <- median(col_data, na.rm = TRUE)
+        }
+      }
+      # Handle character or factor columns
+      else if (is.character(col_data) || is.factor(col_data)) {
+        imputed_value <- get_mode(col_data)
+      }
+      
+      # Replace NAs with imputed value
+      imputed_data[[col]][is.na(col_data)] <- imputed_value
+    }
+  }
+  
+  return(imputed_data)
+}
+
+# Demonstration
+testdf <- data.frame(
+  row.names = c("Jack", "Rosa", "Dawn", "Vicki", "Blake", "Guillermo"),
+  age = c(24, 23, NA, 25, 32, 19),
+  city = c("Harlem", NA, "Queens", "Brooklyn", "Brooklyn", NA),
+  gpa = c(3.5, 3.6, 4.0, NA, 3.8, NA)
+)
+
+testdf
+
+imputeNA(testdf)
+
+imputeNA(testdf, use.mean = TRUE)
+```
+
+# Part B
+
+## Problem 3
+
+We visualize the distribution of Americans killed by police by race and income level using the `police_killings` dataset.
+
+```{r problem3, fig.width=10, fig.height=6}
+# Load and clean the data
+# Load the data
+# Load and clean the data
+data("police_killings")
+
+# Keep only rows where nat_bucket is NOT NA
+police_income <- na.omit(police_killings)
+
+# Convert nat_bucket to factor - use integers for levels, strings for labels
+police_income$nat_bucket <- factor(police_income$nat_bucket, 
+                                   levels = 1:5,
+                                   labels = c("Q1", "Q2", "Q3", "Q4", "Q5"))
+
+# Plot: counts by race, split by income quintile
+ggplot(police_income, aes(x = raceethnicity, fill = nat_bucket)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "Police Killings by Race/Ethnicity and Income Level",
+    x = "Race/Ethnicity",
+    y = "Count",
+    fill = "Income Quintile"
+  ) +
+  scale_fill_brewer(palette = "Set2") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+The visualization shows that police killings are not evenly distributed across income levels. Lower income quintiles tend to have higher counts of police killings across most racial/ethnic groups, suggesting that income level may be a factor in police violence. White and Black individuals show the highest overall counts, with notable representation across all income levels.
+
+## Problem 4
+
+We visualize the distribution of ages in US Congress using box-and-whisker plots.
+
+```{r problem4, fig.width=12, fig.height=6}
+# Load the data
+data("congress_age")
+
+# Create visualization
+ggplot(congress_age, aes(x = as.factor(congress), y = age, fill = chamber)) +
+  geom_boxplot() +
+  labs(
+    title = "Age Distribution in US Congress Over Time",
+    x = "Congress Number",
+    y = "Age (years)",
+    fill = "Chamber"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5))
+```
+
+The median age of congress members shows a general increasing trend over time from Congress #80 to #113. The Senate consistently shows a 
+higher median age compared to the House of Representatives across all congress numbers. Both chambers show an upward trend in median age, 
+suggesting that Congress members are getting older over time. The Senate also tends to have less variability in ages compared to the House.
+
+## Problem 5
+
+We investigate the relationship between passing the Bechdel test and movie budget/gross revenue.
+
+```{r problem5, fig.width=10, fig.height=7}
+# Load the data
+data("bechdel")
+
+# Create visualization with log scales
+ggplot(bechdel, aes(x = budget_2013, y = intgross_2013, color = binary)) +
+  geom_point(alpha = 0.6, size = 2) +
+  scale_x_log10(labels = scales::dollar_format()) +
+  scale_y_log10(labels = scales::dollar_format()) +
+  labs(
+    title = "Movie Budget vs. Worldwide Gross Revenue",
+    subtitle = "Colored by Bechdel Test Result",
+    x = "Budget (2013 Dollars, Log Scale)",
+    y = "Worldwide Gross (2013 Dollars, Log Scale)",
+    color = "Bechdel Test"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+There is a clear positive relationship between movie budget and worldwide gross revenue - higher budget movies tend to generate more revenue. 
+Interestingly, movies that pass the Bechdel test appear to be distributed throughout the entire budget and revenue spectrum, suggesting that 
+passing the Bechdel test does not significantly hinder or enhance a movie's financial performance. Both passing and failing movies can be 
+found among the highest-grossing films, indicating that the presence of meaningful female characters does not negatively impact commercial 
+success.
